@@ -1,73 +1,126 @@
-using System.Collections;
-using System.Collections.Generic;
 using UnityEngine;
 
 public class Player : MonoBehaviour
 {
-    [SerializeField]
-    private float distance, time, xPos;
-    [SerializeField]
-    private float touchSensitivity = 0.05f; // Lower sensitivity for smoother control
-    
+    [Header("Movement Settings")]
+    [SerializeField] private float distance = 20f;
+    [SerializeField] private float time = 2f;
+    [SerializeField] private float xPos = 8f;
+
+    [SerializeField] private float touchSensitivity = 0.15f;
+    [SerializeField] private float maxFollowSpeed = 20f;
+
+    // Cached movement values
     private float speed;
-    public bool hasGameStarted;
-    
-    // Touch control variables
+    private float baseSpeed;
     private float targetXPosition;
+
+    // Cached references
+    private Camera mainCamera;
+    private float cameraDistance;
+
+    public bool hasGameStarted = false;
+
+    // Updated by Ball
+    private float speedMultiplier = 1f;
+
+    // Local reusable structs (no GC)
+    private Vector3 cachedPos;
+    private Vector3 tempScreenPoint;
 
     private void Start()
     {
-        hasGameStarted = false;
+        // Precompute base speed
         speed = distance / time;
+        baseSpeed = speed;
+
+        // Cache camera reference
+        mainCamera = Camera.main;
+
+        // Cache initial X
         targetXPosition = transform.position.x;
+
+        // Precalculate distance to camera (never changes in your game)
+        if (mainCamera != null)
+            cameraDistance = mainCamera.transform.position.y - transform.position.y;
     }
 
     private void FixedUpdate()
     {
-        if (!hasGameStarted) return;
+        if (!hasGameStarted)
+            return;
 
-        float horizontalMovement = 0f;
+        // Refresh speed with multiplier from Ball
+        speed = baseSpeed * speedMultiplier;
 
-        // Check for touch input (mobile)
+        bool usingTouch = false;
+        float horizontalMove = 0f;
+
+        // ========= TOUCH INPUT (Mobile Smooth Follow) =========
         if (Input.touchCount > 0)
         {
             Touch touch = Input.GetTouch(0);
-            
-            // Convert touch position to world position
-            Vector3 touchWorldPos = Camera.main.ScreenToWorldPoint(new Vector3(touch.position.x, touch.position.y, Camera.main.transform.position.y - transform.position.y));
-            
-            // Move towards touch X position
-            targetXPosition = touchWorldPos.x;
+
+            tempScreenPoint.x = touch.position.x;
+            tempScreenPoint.y = touch.position.y;
+            tempScreenPoint.z = cameraDistance;
+
+            targetXPosition = mainCamera.ScreenToWorldPoint(tempScreenPoint).x;
+            usingTouch = true;
         }
-        // Mouse input for testing in Unity Editor
+        // ========= MOUSE INPUT (Editor Only Smooth Follow) =========
         else if (Input.GetMouseButton(0))
         {
-            Vector3 mouseWorldPos = Camera.main.ScreenToWorldPoint(new Vector3(Input.mousePosition.x, Input.mousePosition.y, Camera.main.transform.position.y - transform.position.y));
-            targetXPosition = mouseWorldPos.x;
-        }
-        // Keyboard fallback
-        else
-        {
-            horizontalMovement = Input.GetAxis("Horizontal") * speed * 2f;
+            tempScreenPoint.x = Input.mousePosition.x;
+            tempScreenPoint.y = Input.mousePosition.y;
+            tempScreenPoint.z = cameraDistance;
+
+            targetXPosition = mainCamera.ScreenToWorldPoint(tempScreenPoint).x;
+            usingTouch = true;
         }
 
-        // Apply movement
-        Vector3 temp;
-        
-        if (Input.touchCount > 0 || Input.GetMouseButton(0))
+        // ========= KEYBOARD (fallback) =========
+        if (!usingTouch)
         {
-            // Smooth movement towards touch position
-            float newX = Mathf.Lerp(transform.position.x, targetXPosition, touchSensitivity);
-            temp = new Vector3(newX, transform.position.y, transform.position.z + speed * Time.fixedDeltaTime);
+            horizontalMove = Input.GetAxisRaw("Horizontal") * speed * 2f * Time.fixedDeltaTime;
+        }
+
+        // ========= MOVEMENT =========
+        cachedPos = transform.position;
+
+        if (usingTouch)
+        {
+            float diff = targetXPosition - cachedPos.x;
+            float move = diff * touchSensitivity;
+
+            // Clamp to avoid overshoot
+            float maxStep = maxFollowSpeed * Time.fixedDeltaTime;
+            move = Mathf.Clamp(move, -maxStep, maxStep);
+
+            cachedPos.x += move;
         }
         else
         {
-            // Keyboard movement
-            temp = new Vector3(transform.position.x + horizontalMovement * Time.fixedDeltaTime, transform.position.y, transform.position.z + speed * Time.fixedDeltaTime);
+            cachedPos.x += horizontalMove;
         }
-        
-        // Clamp X position to boundaries
-        temp.x = Mathf.Clamp(temp.x, -xPos, xPos);
-        transform.position = temp;
+
+        // Always move forward
+        cachedPos.z += speed * Time.fixedDeltaTime;
+
+        // Clamp lane boundaries
+        cachedPos.x = Mathf.Clamp(cachedPos.x, -xPos, xPos);
+
+        transform.position = cachedPos;
     }
+
+    // Called by Ball script
+    public void SetSpeedMultiplier(float multiplier)
+    {
+        speedMultiplier = multiplier;
+    }
+    public void StartGame()
+    {
+        hasGameStarted = true;
+    }
+
 }

@@ -9,15 +9,18 @@ public class MusicManager : MonoBehaviour
     [SerializeField, Range(-0.5f, 0.5f)] private float beatOffset = 0f;
 
     [Header("Beat Detection")]
-    [SerializeField] private bool enableFFTDetection = true;
+    [SerializeField] private bool enableFFTDetection = false; // DISABLED by default for performance
     [SerializeField, Range(0.01f, 0.2f)] private float energyThreshold = 0.05f;
-    [SerializeField, Range(10, 120)] private int bassSampleCount = 60;
+    [SerializeField, Range(10, 60)] private int bassSampleCount = 30; // REDUCED from 60
     [SerializeField, Range(0.05f, 1.0f)] private float minTimeBetweenBeats = 0.3f;
 
     [Header("Spawn Settings")]
     [SerializeField] private bool spawnOnEveryBeat = true;
     [SerializeField, Range(1, 8)] private int spawnEveryNBeats = 1;
     [SerializeField, Range(0f, 1f)] private float spawnLeadTime = 0.2f;
+    
+    [Header("Performance")]
+    [SerializeField] private int fftUpdateRate = 3; // Update FFT every N frames
 
     // Internal timing
     private float secPerBeat;
@@ -27,7 +30,10 @@ public class MusicManager : MonoBehaviour
     private int lastBeat = -1;
     private float lastEnergy = 0f;
     private float lastFFTBeatTime = 0f;
-    private float[] spectrum = new float[1024];
+    private float[] spectrum = new float[256]; // REDUCED from 1024
+    
+    // OPTIMIZATION: Frame skipping for FFT
+    private int frameCount = 0;
 
     // Events
     public static event Action OnBeatEvent;
@@ -64,6 +70,7 @@ public class MusicManager : MonoBehaviour
             lastBeat = -1;
             lastEnergy = 0f;
             lastFFTBeatTime = 0f;
+            frameCount = 0;
             musicSource.Play();
         }
     }
@@ -79,7 +86,7 @@ public class MusicManager : MonoBehaviour
         if (musicSource == null || !musicSource.isPlaying)
             return;
 
-        // --- BPM-based tracking ---
+        // --- BPM-based tracking (lightweight) ---
         songPosition = (float)(AudioSettings.dspTime - dspSongTime) - beatOffset;
         songPositionInBeats = songPosition / secPerBeat;
 
@@ -98,25 +105,41 @@ public class MusicManager : MonoBehaviour
         if (beatProgress >= 0.5f && beatProgress < 0.5f + (Time.deltaTime / secPerBeat))
             OnHalfBeatEvent?.Invoke();
 
-        // --- FFT beat detection (real-time) ---
+        // --- OPTIMIZED FFT beat detection ---
         if (enableFFTDetection)
         {
-            musicSource.GetSpectrumData(spectrum, 0, FFTWindow.BlackmanHarris);
-
-            float energy = 0f;
-            for (int i = 0; i < bassSampleCount; i++)
-                energy += spectrum[i];
-
-            if (energy > lastEnergy + energyThreshold &&
-                Time.time - lastFFTBeatTime > minTimeBetweenBeats)
+            frameCount++;
+            
+            // OPTIMIZATION: Only update FFT every N frames
+            if (frameCount >= fftUpdateRate)
             {
-                lastFFTBeatTime = Time.time;
-                OnBeatEvent?.Invoke();
-                ScheduleSpawn(spawnLeadTime * 0.8f);
+                frameCount = 0;
+                ProcessFFTBeat();
             }
-
-            lastEnergy = Mathf.Lerp(lastEnergy, energy, 0.5f);
         }
+    }
+    
+    // OPTIMIZATION: Separate FFT processing to reduce Update() size
+    private void ProcessFFTBeat()
+    {
+        musicSource.GetSpectrumData(spectrum, 0, FFTWindow.BlackmanHarris);
+
+        float energy = 0f;
+        
+        // OPTIMIZATION: Use smaller sample count
+        int sampleCount = Mathf.Min(bassSampleCount, spectrum.Length);
+        for (int i = 0; i < sampleCount; i++)
+            energy += spectrum[i];
+
+        if (energy > lastEnergy + energyThreshold &&
+            Time.time - lastFFTBeatTime > minTimeBetweenBeats)
+        {
+            lastFFTBeatTime = Time.time;
+            OnBeatEvent?.Invoke();
+            ScheduleSpawn(spawnLeadTime * 0.8f);
+        }
+
+        lastEnergy = Mathf.Lerp(lastEnergy, energy, 0.5f);
     }
 
     private void ScheduleSpawn(float delay)

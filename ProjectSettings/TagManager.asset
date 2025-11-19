@@ -6,6 +6,8 @@ TagManager:
   tags:
   - Block
   - Diamond
+  - EndTrigger
+  - StartTrigger
   layers:
   - Default
   - TransparentFX
